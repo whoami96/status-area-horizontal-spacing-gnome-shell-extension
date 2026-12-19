@@ -23,6 +23,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
+const RIGHT_BOX_STYLE_CLASS = 'status-area-horizontal-spacing';
+
 export default class StatusAreaHorizontalSpacingExtension extends Extension {
     enable() {
         this.actorAddedID = null;
@@ -50,6 +52,7 @@ export default class StatusAreaHorizontalSpacingExtension extends Extension {
         this.removeStyles();
         if (this.hpaddingChangedID) {
             this.settings.disconnect(this.hpaddingChangedID);
+            this.hpaddingChangedID = null;
         }
         this.settings = null;
     }
@@ -63,6 +66,10 @@ export default class StatusAreaHorizontalSpacingExtension extends Extension {
         let oldClass = actor.get_style_class_name();
         actor.set_style_class_name('dummy-class-unlikely-to-exist-status-area-horizontal-spacing');
         actor.set_style_class_name(oldClass);
+    }
+
+    _shouldSkipActor(actor) {
+        return actor.has_style_class_name('clock-display');
     }
 
     overrideStyle(actor, secondTime) {
@@ -80,10 +87,15 @@ export default class StatusAreaHorizontalSpacingExtension extends Extension {
             return;
         }
 
+        if (this._shouldSkipActor(actor)) {
+            return;
+        }
+
         if (actor._original_inline_style_ === undefined) {
             actor._original_inline_style_ = actor.get_style();
         }
-        actor.set_style(this.styleLine + '; ' + (actor._original_inline_style_ || ''));
+        const baseStyle = actor._original_inline_style_ ? `${actor._original_inline_style_}; ` : '';
+        actor.set_style(`${baseStyle}${this.styleLine};`);
         /* listen for the style being set externally so we can re-apply our style */
         // TODO: somehow throttle the number of calls to this - add a timeout with
         // a flag?
@@ -91,7 +103,7 @@ export default class StatusAreaHorizontalSpacingExtension extends Extension {
             actor._statusAreaHorizontalSpacingSignalID =
                 actor.connect('style-changed', () => {
                     let currStyle = actor.get_style();
-                    if (currStyle && !currStyle.match(this.styleLine)) {
+                    if (currStyle && !currStyle.includes(this.styleLine)) {
                         // re-save the style (if it has in fact changed)
                         actor._original_inline_style_ = currStyle;
                         // have to do this or else the overrideStyle call will trigger
@@ -136,11 +148,13 @@ export default class StatusAreaHorizontalSpacingExtension extends Extension {
     /* Apply hpadding style to all existing actors & listen for more */
     applyStyles() {
         this.padding = this.settings.get_int('hpadding');
-        this.styleLine = '-natural-hpadding: %dpx'.format(this.padding);
+        this.styleLine = `-natural-hpadding: ${this.padding}px`;
         // if you set it below 6 and it looks funny, that's your fault!
         if (this.padding < 6) {
-            this.styleLine += '; -minimum-hpadding: %dpx'.format(this.padding);
+            this.styleLine += `; -minimum-hpadding: ${this.padding}px`;
         }
+
+        Main.panel._rightBox.add_style_class_name(RIGHT_BOX_STYLE_CLASS);
 
         /* set style for everything in _rightBox */
         let children = Main.panel._rightBox.get_children();
@@ -159,7 +173,10 @@ export default class StatusAreaHorizontalSpacingExtension extends Extension {
         /* disconnect signal */
         if (this.actorAddedID) {
             Main.panel._rightBox.disconnect(this.actorAddedID);
+            this.actorAddedID = null;
         }
+
+        Main.panel._rightBox.remove_style_class_name(RIGHT_BOX_STYLE_CLASS);
 
         /* remove style class name. */
         let children = Main.panel._rightBox.get_children();

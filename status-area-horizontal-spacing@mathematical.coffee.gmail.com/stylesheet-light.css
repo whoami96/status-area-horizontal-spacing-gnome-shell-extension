@@ -1,0 +1,35 @@
+@import url("stylesheet.css");
+
+/* Light mode overrides for the desktop top bar (#panel).
+ * Overview, unlock-screen and login-screen remain dark in GNOME light mode
+ * and continue inheriting the higher-specificity rules from stylesheet.css.
+ */
+
+#panel .panel-button.screen-sharing-indicator {
+    color: #e66100;
+}
+
+#panel .panel-button.screen-recording-indicator {
+    color: #c01c28;
+}
+
+#panel .panel-button.screen-sharing-indicator:focus,
+#panel .panel-button.screen-sharing-indicator:hover,
+#panel .panel-button.screen-recording-indicator:focus,
+#panel .panel-button.screen-recording-indicator:hover {
+    box-shadow: inset 0 0 0 100px rgba(34, 34, 38, 0.17);
+}
+
+#panel .panel-button.screen-sharing-indicator:active,
+#panel .panel-button.screen-sharing-indicator:checked,
+#panel .panel-button.screen-recording-indicator:active,
+#panel .panel-button.screen-recording-indicator:checked {
+    box-shadow: inset 0 0 0 100px rgba(34, 34, 38, 0.28);
+}
+
+#panel .panel-button.screen-sharing-indicator:active:hover,
+#panel .panel-button.screen-sharing-indicator:checked:hover,
+#panel .panel-button.screen-recording-indicator:active:hover,
+#panel .panel-button.screen-recording-indicator:checked:hover {
+    box-shadow: inset 0 0 0 100px rgba(34, 34, 38, 0.32);
+}
