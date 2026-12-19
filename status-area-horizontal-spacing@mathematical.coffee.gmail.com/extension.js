@@ -1,187 +1,213 @@
 /**
  * StatusAreaHorizontalSpacing extension
- * v2.1.5
  *
- * This extension essentially modifies the "-natural-hpadding"
- * attribute of panel-buttons (i.e. indicators in the status area)
- * so that they can be closer together.
+ * Modifies "-natural-hpadding" (and "-minimum-hpadding" when < 6px) of
+ * panel-buttons in Main.panel._rightBox so status area icons sit closer
+ * together, with optional CSS normalization for standalone status icons
+ * and flat screen sharing / recording indicators.
  *
- * The default is 12.
- *
- * It does this by using 'set_style' to override the '-natural-hpadding'
- * property of anything added to Main.panel._rightBox.
- * It listens to the 'add-actor' signal of Main.panel._rightBox to override
- * the style.
- *
- * 2012 mathematical.coffee@gmail.com
+ * Original author: 2012 mathematical.coffee@gmail.com
  */
 
-/****************************
- * CODE
- ****************************/
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
-const RIGHT_BOX_STYLE_CLASS = 'status-area-horizontal-spacing';
+const FLAT_PILLS_CLASS = 'sahs-flat-pills';
+const NORMALIZE_ICONS_CLASS = 'sahs-normalize-icons';
 
 export default class StatusAreaHorizontalSpacingExtension extends Extension {
     enable() {
-        this.actorAddedID = null;
-        this.hpaddingChangedID = null;
-        this.styleLine = null;
-        this.padding = null;
-        this.settings = this.getSettings();
+        this._settings = this.getSettings();
+        this._trackedActors = new Map();
+        this._childAddedId = null;
+        this._childRemovedId = null;
+        this._hpaddingChangedId = null;
+        this._flatPillsChangedId = null;
+        this._normalizeIconsChangedId = null;
+        this._padding = null;
+        this._styleLine = null;
 
-        this.applyStyles();
+        this._updatePaddingStyleLine();
+        this._syncRightBoxClasses();
+        this._trackExistingActors();
 
-        /* whenever the settings get changed, re-layout everything. */
-        this.hpaddingChangedID = this.settings.connect('changed::hpadding', () => {
-            this.removeStyles();
-            this.applyStyles();
+        const rightBox = Main.panel._rightBox;
+        this._childAddedId = rightBox.connect('child-added', (_container, actor) => {
+            this._applyStyleToActor(actor);
+        });
+        this._childRemovedId = rightBox.connect('child-removed', (_container, actor) => {
+            this._restoreActor(actor);
+        });
+
+        this._hpaddingChangedId = this._settings.connect('changed::hpadding', () => {
+            this._updatePadding();
+        });
+        this._flatPillsChangedId = this._settings.connect('changed::flat-privacy-pills', () => {
+            this._syncRightBoxClasses();
+        });
+        this._normalizeIconsChangedId = this._settings.connect('changed::normalize-icon-padding', () => {
+            this._syncRightBoxClasses();
         });
     }
 
     disable() {
         /*
-        * This extension requires unlock-dialog session-mode because its functionality
-        * is useful in lockscreen as well. The rationale is well explained in
-        * https://gitlab.com/p91paul/status-area-horizontal-spacing-gnome-shell-extension/-/merge_requests/5
-        * Preventing disabling when locking also works around a gnome shell crash.
-        */
-        this.removeStyles();
-        if (this.hpaddingChangedID) {
-            this.settings.disconnect(this.hpaddingChangedID);
-            this.hpaddingChangedID = null;
+         * This extension uses unlock-dialog session-mode so status area spacing
+         * remains consistent on the lock screen and avoids re-layout glitches
+         * when locking/unlocking.
+         */
+        const rightBox = Main.panel._rightBox;
+
+        if (this._childAddedId) {
+            rightBox.disconnect(this._childAddedId);
+            this._childAddedId = null;
         }
-        this.settings = null;
+        if (this._childRemovedId) {
+            rightBox.disconnect(this._childRemovedId);
+            this._childRemovedId = null;
+        }
+        if (this._hpaddingChangedId) {
+            this._settings.disconnect(this._hpaddingChangedId);
+            this._hpaddingChangedId = null;
+        }
+        if (this._flatPillsChangedId) {
+            this._settings.disconnect(this._flatPillsChangedId);
+            this._flatPillsChangedId = null;
+        }
+        if (this._normalizeIconsChangedId) {
+            this._settings.disconnect(this._normalizeIconsChangedId);
+            this._normalizeIconsChangedId = null;
+        }
+
+        rightBox.remove_style_class_name(FLAT_PILLS_CLASS);
+        rightBox.remove_style_class_name(NORMALIZE_ICONS_CLASS);
+
+        if (this._trackedActors) {
+            for (const button of [...this._trackedActors.keys()])
+                this._restoreActor(button);
+            this._trackedActors.clear();
+            this._trackedActors = null;
+        }
+
+        this._padding = null;
+        this._styleLine = null;
+        this._settings = null;
     }
 
-    /* Note: the gnome-shell class always overrides any you add in the extension.
-    * So doing add_style_class(my_style_with_less_hpadding) doesn't work.
-    * However set_style sets the inline style and that works.
-    */
-    _refreshActor(actor) {
-        // thanks to https://github.com/home-sweet-gnome/dash-to-panel/commit/d372e6abd393b8f1c0e791b043dc2283b41d3ffb
-        let oldClass = actor.get_style_class_name();
-        actor.set_style_class_name('dummy-class-unlikely-to-exist-status-area-horizontal-spacing');
-        actor.set_style_class_name(oldClass);
+    _resolvePanelButton(actor) {
+        if (!actor)
+            return null;
+        if (actor.has_style_class_name?.('panel-button'))
+            return actor;
+
+        const firstChild = actor.get_children?.()[0];
+        if (firstChild?.has_style_class_name?.('panel-button'))
+            return firstChild;
+
+        return null;
     }
 
-    _shouldSkipActor(actor) {
-        return actor.has_style_class_name('clock-display');
+    _shouldSkipActor(button) {
+        return button.has_style_class_name('clock-display');
     }
 
-    overrideStyle(actor, secondTime) {
-        // it could be that the first child has the right style class name.
-        if (!actor.has_style_class_name || !actor.has_style_class_name('panel-button')) {
-            if (secondTime) {
-                // if we've already recursed once, then give up (we will only look
-                // one level down to find the 'panel-button' actor).
-                return;
-            }
-            let child = actor.get_children();
-            if (child.length) {
-                this.overrideStyle(child[0], true);
-            }
+    _updatePaddingStyleLine() {
+        this._padding = this._settings.get_int('hpadding');
+        this._styleLine = `-natural-hpadding: ${this._padding}px`;
+        if (this._padding < 6)
+            this._styleLine += `; -minimum-hpadding: ${this._padding}px`;
+    }
+
+    _updatePadding() {
+        this._updatePaddingStyleLine();
+        for (const [button, entry] of this._trackedActors)
+            this._setButtonInlineStyle(button, entry);
+    }
+
+    _syncRightBoxClasses() {
+        const rightBox = Main.panel._rightBox;
+        if (this._settings.get_boolean('flat-privacy-pills'))
+            rightBox.add_style_class_name(FLAT_PILLS_CLASS);
+        else
+            rightBox.remove_style_class_name(FLAT_PILLS_CLASS);
+
+        if (this._settings.get_boolean('normalize-icon-padding'))
+            rightBox.add_style_class_name(NORMALIZE_ICONS_CLASS);
+        else
+            rightBox.remove_style_class_name(NORMALIZE_ICONS_CLASS);
+    }
+
+    _trackExistingActors() {
+        for (const child of Main.panel._rightBox.get_children())
+            this._applyStyleToActor(child);
+    }
+
+    _setButtonInlineStyle(button, entry) {
+        const baseStyle = entry.originalStyle ? `${entry.originalStyle}; ` : '';
+        entry.updating = true;
+        try {
+            button.set_style(`${baseStyle}${this._styleLine};`);
+        } finally {
+            entry.updating = false;
+        }
+    }
+
+    _applyStyleToActor(actor) {
+        const button = this._resolvePanelButton(actor);
+        if (!button || this._shouldSkipActor(button))
             return;
+
+        let entry = this._trackedActors.get(button);
+        if (!entry) {
+            entry = {
+                originalStyle: button.get_style(),
+                updating: false,
+                styleChangedId: 0,
+                destroyId: 0,
+            };
+
+            entry.styleChangedId = button.connect('style-changed', () => {
+                if (entry.updating)
+                    return;
+
+                const currStyle = button.get_style();
+                if (!currStyle || !currStyle.includes(this._styleLine)) {
+                    entry.originalStyle = currStyle;
+                    this._setButtonInlineStyle(button, entry);
+                }
+            });
+
+            entry.destroyId = button.connect('destroy', () => {
+                this._trackedActors?.delete(button);
+            });
+
+            this._trackedActors.set(button, entry);
         }
 
-        if (this._shouldSkipActor(actor)) {
+        this._setButtonInlineStyle(button, entry);
+    }
+
+    _restoreActor(actor) {
+        const button = this._resolvePanelButton(actor);
+        if (!button)
             return;
-        }
 
-        if (actor._original_inline_style_ === undefined) {
-            actor._original_inline_style_ = actor.get_style();
-        }
-        const baseStyle = actor._original_inline_style_ ? `${actor._original_inline_style_}; ` : '';
-        actor.set_style(`${baseStyle}${this.styleLine};`);
-        /* listen for the style being set externally so we can re-apply our style */
-        // TODO: somehow throttle the number of calls to this - add a timeout with
-        // a flag?
-        if (!actor._statusAreaHorizontalSpacingSignalID) {
-            actor._statusAreaHorizontalSpacingSignalID =
-                actor.connect('style-changed', () => {
-                    let currStyle = actor.get_style();
-                    if (currStyle && !currStyle.includes(this.styleLine)) {
-                        // re-save the style (if it has in fact changed)
-                        actor._original_inline_style_ = currStyle;
-                        // have to do this or else the overrideStyle call will trigger
-                        // another call of this, firing an endless series of these signals.
-                        // TODO: a ._style_pending which prevents it rather than disconnect/connect?
-                        actor.disconnect(actor._statusAreaHorizontalSpacingSignalID);
-                        delete actor._statusAreaHorizontalSpacingSignalID;
-                        this.overrideStyle(actor);
-                    }
-                });
-        }
-        this._refreshActor(actor);
-    }
-
-    // see the note in overrideStyle about us having to recurse down to the first
-    // child of `actor` in order to find the container with style class name
-    // 'panel-button' (applying our style to the parent container won't work).
-    restoreOriginalStyle(actor, secondTime) {
-        if (!actor.has_style_class_name || !actor.has_style_class_name('panel-button')) {
-            if (secondTime) {
-                // if we've already recursed once, then give up (we will only look
-                // one level down to find the 'panel-button' actor).
-                return;
-            }
-            let child = actor.get_children();
-            if (child.length) {
-                this.restoreOriginalStyle(child[0], true);
-            }
+        const entry = this._trackedActors?.get(button);
+        if (!entry)
             return;
-        }
-        if (actor._statusAreaHorizontalSpacingSignalID) {
-            actor.disconnect(actor._statusAreaHorizontalSpacingSignalID);
-            delete actor._statusAreaHorizontalSpacingSignalID;
-        }
-        if (actor._original_inline_style_ !== undefined) {
-            actor.set_style(actor._original_inline_style_);
-            delete actor._original_inline_style_;
-        }
-        this._refreshActor(actor);
-    }
 
-    /* Apply hpadding style to all existing actors & listen for more */
-    applyStyles() {
-        this.padding = this.settings.get_int('hpadding');
-        this.styleLine = `-natural-hpadding: ${this.padding}px`;
-        // if you set it below 6 and it looks funny, that's your fault!
-        if (this.padding < 6) {
-            this.styleLine += `; -minimum-hpadding: ${this.padding}px`;
-        }
+        this._trackedActors.delete(button);
 
-        Main.panel._rightBox.add_style_class_name(RIGHT_BOX_STYLE_CLASS);
+        if (entry.styleChangedId)
+            button.disconnect(entry.styleChangedId);
+        if (entry.destroyId)
+            button.disconnect(entry.destroyId);
 
-        /* set style for everything in _rightBox */
-        let children = Main.panel._rightBox.get_children();
-        for (let i = 0; i < children.length; ++i) {
-            this.overrideStyle(children[i]);
-        }
-
-        /* connect signal */
-        this.actorAddedID = Main.panel._rightBox.connect('child-added', (container, actor) => {
-            this.overrideStyle(actor);
-        });
-    }
-
-    /* Remove hpadding style from all existing actors & stop listening for more */
-    removeStyles() {
-        /* disconnect signal */
-        if (this.actorAddedID) {
-            Main.panel._rightBox.disconnect(this.actorAddedID);
-            this.actorAddedID = null;
-        }
-
-        Main.panel._rightBox.remove_style_class_name(RIGHT_BOX_STYLE_CLASS);
-
-        /* remove style class name. */
-        let children = Main.panel._rightBox.get_children();
-        for (let i = 0; i < children.length; ++i) {
-            this.restoreOriginalStyle(children[i]);
+        entry.updating = true;
+        try {
+            button.set_style(entry.originalStyle ?? null);
+        } finally {
+            entry.updating = false;
         }
     }
 }

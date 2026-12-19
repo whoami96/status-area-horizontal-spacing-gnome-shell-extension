@@ -1,10 +1,21 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<schemalist gettext-domain="gnome-shell-extensions">
+<schemalist gettext-domain="org.gnome.shell.extensions.status-area-horizontal-spacing">
   <schema path="/org/gnome/shell/extensions/status-area-horizontal-spacing/" id="org.gnome.shell.extensions.status-area-horizontal-spacing">
     <key type="i" name="hpadding">
+      <range min="0" max="12"/>
       <default>6</default>
-      <summary>Hpadding between icons (pixels)</summary>
-      <description>This hpadding will be applied to the icons in the status area. Default is 12 pixels, we recommend at least 6.</description>
+      <summary>Horizontal padding between icons (pixels)</summary>
+      <description>Horizontal padding applied to buttons in the right status area. GNOME default is 12 pixels.</description>
+    </key>
+    <key type="b" name="normalize-icon-padding">
+      <default>true</default>
+      <summary>Normalize standalone icon padding</summary>
+      <description>Remove extra horizontal padding on standalone status icons in the right status area so all icons align evenly.</description>
+    </key>
+    <key type="b" name="flat-privacy-pills">
+      <default>true</default>
+      <summary>Flat screen sharing and recording indicators</summary>
+      <description>Render screen sharing and screen recording indicators as colored icons without a filled pill background.</description>
     </key>
   </schema>
 </schemalist>
